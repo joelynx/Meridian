@@ -1,6 +1,6 @@
 import { createAggregator, frames, type Timeframe } from '../core/Aggregator.ts'
 import { createScene, type Features, type Point } from '../core/SceneBuilder.ts'
-import type { Bar, Tick } from '../core/SeriesStore.ts'
+import type { Bar, GapSpan, Tick } from '../core/SeriesStore.ts'
 import type { ScaleMode } from '../core/ScaleEngine.ts'
 import { renderer } from './CanvasRenderer.ts'
 import { inputController } from './InputController.ts'
@@ -29,6 +29,7 @@ export function createChart(container: HTMLElement, options: Options = {}) {
   const series=()=>data.view(frame)
   let raf:number|undefined, previous=0, dirty=true, reset=true, dead=false, follow=true
   let pointer: Point|undefined, w=0,h=0, paints=0,duplicates=0
+  let outages:GapSpan[]=[]
   function emit(type:Update['type']) {
     if(!subs.size) return
     const s=series()
@@ -48,7 +49,7 @@ export function createChart(container: HTMLElement, options: Options = {}) {
     if(dirty) {
       const moving=scene.prepare(series(),data.base,dt,reset)
       reset=dirty=false
-      layers[0].paint(scene.base())
+      layers[0].paint(scene.base(outages))
       if(moving) invalidate()
     }
     layers[1].paint(scene.overlay(pointer))
@@ -60,6 +61,10 @@ export function createChart(container: HTMLElement, options: Options = {}) {
     const s=series()
     return s.length ? s.at(s.length-1).time+view.seconds : 0
   }
+  function atLiveEdge() {
+    const s=series()
+    return !s.length || view.indexToX(s,s.length-1)<=view.width
+  }
   function tail() {
     view.anchor(latest(),view.width-(options.visibleBars?0:Math.min(view.width*0.08,65)))
   }
@@ -69,7 +74,7 @@ export function createChart(container: HTMLElement, options: Options = {}) {
     const first=view.x(s.at(0).time), end=view.x(latest())
     if(end < view.width*0.15) view.pan(view.width*0.15-end)
     else if(first>view.width*0.85) view.pan(view.width*0.85-first)
-    follow=!scene.pin && Math.abs(view.x(latest())-view.width)<view.width*0.1
+    follow=!scene.pin && atLiveEdge() && Math.abs(view.x(latest())-view.width)<view.width*0.1
   }
   function resize(width=container.clientWidth,height=container.clientHeight) {
     if(dead) return
@@ -146,6 +151,11 @@ export function createChart(container: HTMLElement, options: Options = {}) {
   observer.observe(container)
   resize()
   function afterData(before:number,type:'bar'|'tick'|'history') {
+    if(outages.length && data.base.length) {
+      const gaps=data.base.gaps, newest=data.base.at(data.base.length-1).time
+      // A reconnect can be reported before the first post-outage bar arrives.
+      outages=outages.filter(o=>o.to>newest || gaps.some(g=>o.from<g.to && o.to>g.from))
+    }
     if(follow && latest()!==before) tail()
     emit(type)
     invalidate()
@@ -157,6 +167,7 @@ export function createChart(container: HTMLElement, options: Options = {}) {
       data.history(rows,!merge)
       if(!merge) {
         input.stop()
+        outages=[]
         scene.clearReveal()
         scene.setPin()
         scene.levels.clear()
@@ -167,6 +178,12 @@ export function createChart(container: HTMLElement, options: Options = {}) {
         tail()
       }
       afterData(before,'history')
+    },
+    markOutage(from:number,to:number) {
+      if(dead) return
+      if(!Number.isFinite(from) || !Number.isFinite(to) || from>=to) throw new RangeError('Invalid outage span')
+      outages.push({from,to})
+      invalidate()
     },
     pushTick(t:Tick) {
       if(dead) return
@@ -214,7 +231,7 @@ export function createChart(container: HTMLElement, options: Options = {}) {
     },
     getDiagnostics() {
       return {activeListeners:input.listeners,activeTimers:input.timers,activeRafs:Number(raf!==undefined),
-        observers:Number(!dead),subscriptions:subs.size,paints,duplicates,frame,bars:series().length,
+        observers:Number(!dead),subscriptions:subs.size,paints,duplicates,frame,bars:series().length,atLiveEdge:atLiveEdge(),
         gaps:data.base.gaps.length,levels:scene.levels.size, pinTime:scene.pin?.time,pinStart:scene.pin?.start,
         barSpacing:view.spacing,plot:scene.plot,ray:scene.ray,lastPriceLabel:scene.lastPriceLabel,
         scaleMode:scene.mode,priceRange:scene.priceRange,
@@ -228,6 +245,7 @@ export function createChart(container: HTMLElement, options: Options = {}) {
       if(raf!==undefined) cancelAnimationFrame(raf)
       raf=undefined
       subs.clear()
+      outages=[]
       // Discard both backing stores before detaching the WebView subtree.
       for(const {canvas} of layers) {
         canvas.width=0

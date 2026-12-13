@@ -8,6 +8,18 @@ const featureButtons=[...document.querySelectorAll('[data-feature]')]
 const frameButtons=[...$('frames').querySelectorAll('button')]
 const features={ray:true,pin:true,caliper:true,bezel:true}
 let chart, feed, frame='1m', scaleMode='auto', bars=[], job, streamState
+let unread=0, outageStart
+function setUnread(count) {
+  if(unread===count) return
+  unread=count
+  $('latestText').textContent=count?'Latest (+'+count+')':'Latest'
+}
+function endOutage() {
+  if(outageStart===undefined) return
+  const nowSec=Date.now()/1000
+  if(nowSec>outageStart) chart.markOutage(outageStart,nowSec)
+  outageStart=undefined
+}
 function stats(lastPrice) {
   if(!bars.length) return
   const latest=bars.at(-1), since=latest.time-86400
@@ -37,7 +49,9 @@ function mount(){
   chart=createChart($('chart'),{features,timeframe:frame,scaleMode})
   chart.subscribe(({type,last})=>{
     if(type==='paint'){
-      const label=chart.getDiagnostics().lastPriceLabel ?? '—'
+      const {lastPriceLabel,atLiveEdge}=chart.getDiagnostics()
+      if(atLiveEdge) setUnread(0)
+      const label=lastPriceLabel ?? '—'
       if($('price').textContent!==label) $('price').textContent=label
       return
     }
@@ -51,6 +65,11 @@ function mount(){
   summary()
 }
 function status(s){
+  if((s==='reconnecting' || s==='offline') && bars.length && streamState!=='replay') {
+    outageStart ??= Date.now()/1000
+  }
+  if(s==='live') endOutage()
+  if(s==='simulation' || s==='replay') outageStart=undefined
   streamState=s
   $('stream').dataset.status=s
   $('stream').lastElementChild.textContent=s[0].toUpperCase()+s.slice(1)
@@ -59,6 +78,8 @@ function status(s){
 function load(){
   clearTimeout(job)
   feed?.close()
+  outageStart=undefined
+  setUnread(0)
   const symbol=$('symbol').value
   const btc=symbol==='BTC/USD'
   $('coin').textContent=btc?'₿':'♦'
@@ -71,10 +92,15 @@ function load(){
     status,
     history(data,merge){
       if(merge) {
+        endOutage()
         const map=new Map(bars.map(b=>[b.time,b]))
         for(const b of data) map.set(b.time,b)
         bars=[...map.values()].sort((a,b)=>a.time-b.time)
-      } else bars=data
+      } else {
+        outageStart=undefined
+        setUnread(0)
+        bars=data
+      }
       chart.setHistory(data,{merge})
     },
     tick(t){
@@ -87,6 +113,7 @@ function load(){
         b.low=Math.min(b.low,t.price)
       }
       chart.pushTick(t)
+      if(time>b.time && !chart.getDiagnostics().atLiveEdge) setUnread(unread+1)
     }
   })
 }
@@ -109,7 +136,7 @@ $('scale').onclick=()=>chart.setScaleMode(scaleMode==='auto'?'locked':'auto')
 $('symbol').onchange=load
 $('stream').onclick=()=>streamState==='live'?feed.reconnect():load()
 $('full').onclick=()=>$('panel').classList.toggle('expanded')
-$('latest').onclick=()=>chart.goLive()
+$('latest').onclick=()=>{setUnread(0);chart.goLive()}
 $('plus').onclick=()=>chart.zoomBy(1.3)
 $('minus').onclick=()=>chart.zoomBy(1/1.3)
 $('harness').onclick=()=>$('drawer').showModal()
@@ -128,6 +155,7 @@ $('scenarios').onclick=e=>{
   if(!action) return
   if(bars.length<6) return log('Waiting for history…')
   clearTimeout(job)
+  setUnread(0)
   if(action==='mount') {
     chart.destroy()
     const d=chart.getDiagnostics()
@@ -141,11 +169,14 @@ $('scenarios').onclick=e=>{
   chart.setHistory(bars)
   const last=bars.at(-1)
   if(action==='gap'){
-    // Replay a disconnect earlier in the visible window so the drawer
-    // doesn't cover the missing candles during the demonstration.
-    const from=Math.max(1,bars.length-60)
+    // Keep the missing minutes visible even when the drawer fills a phone screen.
+    const {plot,barSpacing}=chart.getDiagnostics()
+    const offset=Math.min(60,Math.max(4,Math.floor(plot.width*0.7/barSpacing)))
+    const from=Math.max(1,bars.length-offset)
+    if(plot.width<500 && $('drawer').open) $('drawer').close()
     chart.setHistory(bars.slice(0,from))
     for(const b of bars.slice(from+3)) chart.pushBar(b)
+    chart.markOutage(bars[from].time,bars[from+3].time)
     log('Disconnected · skipped 3 minutes\nOpen gaps: '+chart.getDiagnostics().gaps+'\nBackfilling in 3 seconds…')
     job=setTimeout(()=>{
       chart.setHistory(bars.slice(from,from+3),{merge:true})

@@ -173,7 +173,7 @@ export function createScene(spacing = 9) {
     }
     hidden.forEach((n,i) => { if (n) p.text(R-4,i ? T+H-10 : T+10,'+'+n,muted,10,'right') })
   }
-  function base() {
+  function base(outages: readonly GapSpan[] = []) {
     pills.length = 0
     const out: DrawCommand[] = [], p = pen('base',out)
     p.rect(0,0,width,height,bg)
@@ -186,7 +186,7 @@ export function createScene(spacing = 9) {
     const dense = view.spacing < 1
     const bars = dense ? series.bins(a,b,view.spacing/view.seconds,left)
       : Array.from({length:b-a},(_,i)=>series.at(i+a))
-    let lo = 0, hi = gaps.length, previous = -Infinity, lastLabel = -Infinity
+    let lo = 0, hi = gaps.length, previous = -Infinity, nextLabel = -Infinity
     while (lo < hi) {
       const mid = (lo+hi) >> 1
       if (gaps[mid].to < left) lo = mid+1
@@ -197,11 +197,12 @@ export function createScene(spacing = 9) {
       const x = Math.max(L,X(g.from)), w = Math.max(2, Math.min(R,X(g.to))-x)
       if (x < previous+2) continue
       previous = x
-      p.rect(x,T,w,H,0x16f5bb69)
-      if (x >= lastLabel+36) {
-        p.dash(x,T,x,T+H,0x88f5bb69)
-        p.text(x+3,T+H-28,'GAP',amber,10)
-        lastLabel = x
+      const outage = outages.some(o => o.from < g.to && o.to > g.from)
+      p.rect(x,T,w,H,outage ? 0x22f06a78 : 0x16f5bb69)
+      if (x >= nextLabel) {
+        p.dash(x,T,x,T+H,outage ? 0x99f06a78 : 0x88f5bb69)
+        p.text(x+3,T+H-28,outage ? 'OUTAGE' : 'GAP',outage ? down : amber,10)
+        nextLabel = x + (outage ? 50 : 36)
       }
     }
     if (pin && features.pin) {

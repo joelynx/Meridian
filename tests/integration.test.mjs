@@ -8,6 +8,23 @@ import { extend } from '../public/dataset.js'
 import { replay } from '../server.mjs'
 
 const bar=(time,open,close,volume)=>({time,open,close,high:Math.max(open,close)+1,low:Math.min(open,close)-1,volume})
+test('only gaps overlapping a client outage have rose bands, dashed edges and OUTAGE labels',()=>{
+  const s=createStore(), scene=createScene(30)
+  s.mergeHistory([0,240,300,480].map(t=>bar(t,100,101)))
+  scene.resize(840,500)
+  scene.prepare(s,s,0,true)
+  // The span overlaps [60,240) and only touches [360,480) at its boundary.
+  const commands=scene.base([{from:180,to:360}])
+  for(const [name,fill,edge,ink] of [
+    ['OUTAGE',0x22f06a78,0x99f06a78,0xfff36779],
+    ['GAP',0x16f5bb69,0x88f5bb69,0xfff5bb69]
+  ]){
+    assert.equal(commands.filter(c=>c.kind==='rect' && c.color===fill).length,1)
+    assert.ok(commands.filter(c=>c.kind==='line' && c.color===edge).length>1)
+    assert.ok(commands.some(c=>c.kind==='text' && c.text===name && c.color===ink))
+  }
+  assert.equal(scene.base([{from:240,to:360}]).filter(c=>c.text==='GAP').length,2)
+})
 test('backfill settles a completed candle, keeps tick wicks and leaves the forming close live',()=>{
   const s=createStore()
   s.ingestTick({timestamp:68,price:120})

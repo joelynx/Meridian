@@ -5,7 +5,8 @@ import { createChart } from '../src/web/index.ts'
 function mockBrowser(t) {
   const frames=new Map(), timers=new Map(), observers=new Set(), listeners=new Set()
   let next=1, drew=0
-  const context = new Proxy({}, {get(){return ()=>{drew++}}})
+  const labels=[]
+  const context = new Proxy({}, {get(_,key){return value=>{drew++; if(key==='fillText') labels.push(value)}}})
   class Element extends EventTarget {
     style={}
     children=[]
@@ -39,8 +40,8 @@ function mockBrowser(t) {
   Object.assign(globalThis,globals)
   t.after(()=>Object.keys(globals).forEach(k=>delete globalThis[k]))
   return {
-    frames,timers,listeners,observers,container:new Element(),
-    draw(){for(const [id,fn] of [...frames]){frames.delete(id);fn(performance.now())} return drew}
+    frames,timers,listeners,observers,labels,container:new Element(),
+    draw(){labels.length=0;for(const [id,fn] of [...frames]){frames.delete(id);fn(performance.now())} return drew}
   }
 }
 function audit(obj,seen=new Set()) {
@@ -51,6 +52,49 @@ function audit(obj,seen=new Set()) {
   for(const value of Object.values(obj)) audit(value,seen)
 }
 const bars=Array.from({length:250},(_,i)=>({time:i*60,open:100,high:102,low:99,close:101}))
+test('outage markers survive partial repair, clear on replacement and disappear after backfill',t=>{
+  const env=mockBrowser(t), chart=createChart(env.container)
+  const hole=[bars[0],bars[4]]
+  chart.setHistory(hole)
+  chart.markOutage(60,240)
+  env.draw()
+  assert.ok(env.labels.includes('OUTAGE'))
+  chart.setHistory([bars[1]],{merge:true})
+  env.draw()
+  assert.ok(env.labels.includes('OUTAGE'))
+  chart.setHistory(hole,{merge:false})
+  env.draw()
+  assert.ok(env.labels.includes('GAP') && !env.labels.includes('OUTAGE'))
+  chart.markOutage(60,240)
+  chart.setHistory(bars.slice(1,4),{merge:true})
+  env.draw()
+  assert.equal(chart.getDiagnostics().gaps,0)
+  assert.ok(!env.labels.includes('OUTAGE') && !env.labels.includes('GAP'))
+  chart.destroy()
+})
+test('live edge follows the newest candle center, independent of auto-follow or a pin',t=>{
+  const env=mockBrowser(t), chart=createChart(env.container,{visibleBars:100})
+  const edge=()=>chart.getDiagnostics().atLiveEdge
+  assert.equal(edge(),true)
+  chart.setHistory(bars)
+  chart.setPin(bars.at(-10).time)
+  assert.equal(edge(),true)
+  chart.clearPin()
+  chart.panBy(20)
+  assert.equal(edge(),false)
+  chart.pushTick({timestamp:15000,price:105})
+  assert.equal(edge(),false)
+  chart.panBy(-40)
+  assert.equal(edge(),true)
+  chart.panBy(150)
+  assert.equal(edge(),false)
+  chart.goLive()
+  assert.equal(edge(),true)
+  chart.panBy(150)
+  chart.setHistory(bars)
+  assert.equal(edge(),true)
+  chart.destroy()
+})
 test('50 mounts audit globals, DOM, subscriptions, captures, pending touch timers and frames',t=>{
   const env=mockBrowser(t), globals=Reflect.ownKeys(globalThis)
   for(let i=0;i<50;i++){

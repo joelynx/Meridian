@@ -21,7 +21,7 @@ The quote badge reports **Live** as soon as Twelve Data confirms the subscriptio
 
 - Select BTC/USD or ETH/USD. Scroll to zoom at the pointer. Drag and release to coast. On touch, drag to pan, pinch to zoom and hold for 420 ms to inspect.
 - Hover to see OHLC and the **Memory ray**. A filled dot marks a previous wick touch. An amber ring marks a price jump. An amber ray means no earlier matching bar was loaded. **Alt+click** while hovering to pin the earlier hit directly. On higher timeframes, `(partial)` in the hover timestamp indicates missing or still-forming source minutes.
-- Click a candle to **Chrono-Pin** it, then choose 5m, 15m or 1h. The shaded span shows the original candle. Click the pin or press Escape to clear it. **Latest** returns to the stream.
+- Click a candle to **Chrono-Pin** it, then choose 5m, 15m or 1h. The shaded span shows the original candle. Click the pin or press Escape to clear it. When you pan away, **Latest (+N)** counts new one-minute bars. Click it or pan back to the live edge to clear the count.
 - **Caliper** measures the on-screen height of one median true range. If the bracket clips, its label still shows the full pixel height. **ATR lock** fixes that height at 14 logical pixels. Shift-click to add a price level or Shift-click within six pixels to remove it. **Bezel** shows each off-screen level’s percentage difference from the latest close and its distance in the same ATR units as the caliper. Click a bezel pill to unlock the scale and reveal its level. Pan, zoom, switch timeframes or use **Latest** to return to the usual range.
 - Open **Chaos** to replay a disconnect and three missing minutes, reject 500 duplicate ticks, deliver 500 out-of-order ticks, stress 100k bars or inspect teardown counters after remount. Restore the stream to leave a simulation.
 
@@ -70,6 +70,7 @@ The ESM entry has TypeScript declarations. All timestamps are UTC Unix **seconds
 | Method | Behavior |
 | --- | --- |
 | `setHistory(bars, { merge?: boolean })` | Replace and return to the tail, or merge overlapping backfill while retaining viewport, pins and levels. |
+| `markOutage(from, to)` | Record a client disconnect in Unix seconds over `[from, to)`. Overlapping gaps show a rose `OUTAGE` band. Other gaps stay amber. Backfill heals the bands and replacing history clears the records. |
 | `pushTick({ timestamp, price })` / `pushBar(bar)` | Reconcile one quote or a one-minute bar. |
 | `setTimeframe(frame)` | Local 1m, 5m, 15m, 1h or 4h. The demo offers the first four. |
 | `setPin(time)` / `clearPin()` | Anchor an exact instant inside a loaded candle. Fractional seconds are allowed for the pin. |
@@ -79,7 +80,7 @@ The ESM entry has TypeScript declarations. All timestamps are UTC Unix **seconds
 | `resize(width?, height?)` | Refresh backing buffers and DPR. ResizeObserver handles host size changes. |
 | `panBy(pixels)` / `zoomBy(factor)` / `goLive()` | Programmatic navigation. Positive pan moves candles to the right. |
 | `subscribe(fn)` | Returns an unsubscribe function. Events include type, a copied last bar if available, and optional pin time. Types are history, tick, bar, timeframe, level, pin, scale and paint. |
-| `getDiagnostics()` / `destroy()` | Inspect resource counts, pin coordinates and bucket start, plot bounds, scale mode, price range, bar spacing, formatted last price and the latest ray result. Release resources idempotently and recheck counts. |
+| `getDiagnostics()` / `destroy()` | `atLiveEdge` is true when the newest candle center is at or left of the right plot edge, or the series is empty. Inspect resource counts, pin coordinates and bucket start, plot bounds, scale mode, price range, bar spacing, formatted last price and the latest ray result. Release resources idempotently and recheck counts. |
 
 ### Optional stream
 
